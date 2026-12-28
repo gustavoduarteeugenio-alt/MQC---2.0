@@ -54,6 +54,8 @@ const App = () => (
             <Route path="/inicio" element={<ProtectedRoute><Index /></ProtectedRoute>} />
             <Route path="/materias" element={<ProtectedRoute><Subjects /></ProtectedRoute>} />
             <Route path="/questao/:slug" element={<ProtectedRoute><Question /></ProtectedRoute>} />
+            {/* Mesma tela do treino, servindo o que o aluno já respondeu */}
+            <Route path="/revisao" element={<ProtectedRoute><Question modo="revisao" /></ProtectedRoute>} />
             <Route path="/treino/resumo" element={<ProtectedRoute><TrainingSummary /></ProtectedRoute>} />
             <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
             <Route path="/perfil" element={<ProtectedRoute><Profile /></ProtectedRoute>} />

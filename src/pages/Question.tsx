@@ -11,6 +11,8 @@ import { QuestionImage } from "@/components/QuestionImage";
 import { RichText } from "@/components/RichText";
 import { useExam } from "@/contexts/ExamContext";
 import { nodeBySlug, subtreeIds } from "@/lib/exams";
+import { fetchExamAttempts } from "@/lib/stats";
+import { embaralhar, ordenarParaRevisao } from "@/lib/revisao";
 
 type Letter = "A" | "B" | "C" | "D" | "E";
 type Question = {
@@ -22,8 +24,14 @@ type Question = {
 };
 type Subject = { id: string; name: string; slug: string };
 
-const Question = () => {
+/**
+ * A mesma tela serve o treino e a revisão: muda só de onde vêm as questões.
+ * No treino, as inéditas do tópico escolhido. Na revisão, as que o aluno já
+ * respondeu no edital inteiro, com os erros na frente.
+ */
+const Question = ({ modo = "treino" }: { modo?: "treino" | "revisao" }) => {
   const { slug } = useParams<{ slug: string }>();
+  const revisao = modo === "revisao";
   const navigate = useNavigate();
   const { user } = useAuth();
   const { incrementDaily, refresh } = useProfile();
@@ -47,23 +55,54 @@ const Question = () => {
     if (examLoading) return;
     (async () => {
       setLoading(true);
-      // O nó vem da árvore do edital ativo; treinar um tópico inclui seus subtópicos
-      const node = exam ? nodeBySlug(nodes, slug!) : null;
-      if (!exam || !node) { navigate("/materias"); return; }
-      setSubject({ id: node.id, name: node.name, slug: node.slug });
-      const escopo = subtreeIds(nodes, node.id);
+
+      // Carrega as colunas seguras dos ids escolhidos e põe o bloco na tela.
+      // Serve aos dois modos: só a escolha dos ids é que difere.
+      const carregarQuestoes = async (
+        ids: string[],
+        noDaQuestao: Map<string, string | null>,
+        noPadrao: string | null,
+      ) => {
+        let picked: any[] = [];
+        if (ids.length > 0) {
+          const { data } = await supabase
+            .from("questions")
+            .select("id, subject_id, statement, option_a, option_b, option_c, option_d, option_e, image_url")
+            .in("id", ids);
+          const byId = new Map((data ?? []).map((q: any) => [q.id, q]));
+          picked = ids
+            .map((id) => byId.get(id))
+            .filter(Boolean)
+            .map((q: any) => ({ ...q, content_node_id: noDaQuestao.get(q.id) ?? noPadrao }));
+        }
+        setQuestions(picked as Question[]);
+        setIndex(0);
+        setSelected(null);
+        setConfirmed(false);
+        setLoading(false);
+      };
+      // O nó vem da árvore do edital ativo; treinar um tópico inclui seus subtópicos.
+      // A revisão não tem tópico: varre o edital inteiro.
+      const node = exam && !revisao ? nodeBySlug(nodes, slug!) : null;
+      if (!exam || (!revisao && !node)) { navigate(revisao ? "/inicio" : "/materias"); return; }
+      setSubject(
+        revisao
+          ? { id: "revisao", name: "Revisão", slug: "revisao" }
+          : { id: node!.id, name: node!.name, slug: node!.slug },
+      );
+      const escopo = revisao ? null : subtreeIds(nodes, node!.id);
 
       // 1) Questões publicadas do edital dentro desse escopo (paginado: teto do PostgREST)
       const vinculos: { question_id: string; content_node_id: string | null }[] = [];
       const PAGE = 1000;
       for (let from = 0; ; from += PAGE) {
-        const { data: page } = await (supabase as any)
+        let q = (supabase as any)
           .from("exam_questions")
           .select("question_id, content_node_id")
           .eq("exam_id", exam.id)
-          .eq("status", "published")
-          .in("content_node_id", escopo)
-          .range(from, from + PAGE - 1);
+          .eq("status", "published");
+        if (escopo) q = q.in("content_node_id", escopo);
+        const { data: page } = await q.range(from, from + PAGE - 1);
         const rows = page ?? [];
         vinculos.push(...rows);
         if (rows.length < PAGE) break;
@@ -71,7 +110,16 @@ const Question = () => {
       const noDaQuestao = new Map(vinculos.map((v) => [v.question_id, v.content_node_id]));
       const allIds = vinculos.map((v) => v.question_id);
 
-      // 2) Exclui as já respondidas pelo aluno NESTE edital
+      // 2) A revisão faz o contrário do treino: em vez de excluir as já
+      // respondidas, é exatamente delas que ela vive. Erros primeiro.
+      if (revisao) {
+        const tentativas = user ? await fetchExamAttempts(user.id, exam.id) : [];
+        const ordenadas = ordenarParaRevisao(tentativas, allIds);
+        await carregarQuestoes(ordenadas.slice(0, 10), noDaQuestao, node?.id ?? null);
+        return;
+      }
+
+      // Exclui as já respondidas pelo aluno NESTE edital
       let candidateIds = allIds;
       if (user && allIds.length > 0) {
         const done = new Set<string>();
@@ -93,34 +141,10 @@ const Question = () => {
 
       // 3) Sorteio Fisher–Yates e escolhe até 10 ids únicos
       const BLOCK_SIZE = 10;
-      const arr = [...candidateIds];
-      for (let i = arr.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [arr[i], arr[j]] = [arr[j], arr[i]];
-      }
-      const pickIds = Array.from(new Set(arr)).slice(0, BLOCK_SIZE);
-
-      // 4) Busca as colunas seguras somente para os ids sorteados
-      let picked: any[] = [];
-      if (pickIds.length > 0) {
-        const { data } = await supabase
-          .from("questions")
-          .select("id, subject_id, statement, option_a, option_b, option_c, option_d, option_e, image_url")
-          .in("id", pickIds);
-        const byId = new Map((data ?? []).map((q: any) => [q.id, q]));
-        picked = pickIds
-          .map((id) => byId.get(id))
-          .filter(Boolean)
-          .map((q: any) => ({ ...q, content_node_id: noDaQuestao.get(q.id) ?? node.id }));
-      }
-
-      setQuestions(picked as Question[]);
-      setIndex(0);
-      setSelected(null);
-      setConfirmed(false);
-      setLoading(false);
+      const pickIds = Array.from(new Set(embaralhar(candidateIds))).slice(0, BLOCK_SIZE);
+      await carregarQuestoes(pickIds, noDaQuestao, node!.id);
     })();
-  }, [slug, navigate, user, exam, nodes, examLoading]);
+  }, [slug, navigate, user, exam, nodes, examLoading, revisao]);
 
   useEffect(() => {
     startRef.current = Date.now();
@@ -198,6 +222,10 @@ const Question = () => {
         time_seconds: elapsed,
         exam_id: exam?.id ?? null,
         content_node_id: (current as any).content_node_id ?? null,
+        // A marca mantém a revisão fora do ranking, que soma uma linha por
+        // acerto. A estatística por matéria segue contando, porque lá vale a
+        // tentativa mais recente de cada questão e repetir não infla nada.
+        revisao,
       }),
       incrementDaily(),
     ]);
@@ -221,7 +249,11 @@ const Question = () => {
 
     // Bloco de 10 questões concluído → encerra treino e volta ao dashboard
     refresh();
-    toast.success("Bloco concluído! Você respondeu as 10 questões desta matéria.");
+    toast.success(
+      revisao
+        ? `Revisão concluída! Você refez ${questions.length} questões.`
+        : "Bloco concluído! Você respondeu as 10 questões desta matéria.",
+    );
     navigate("/dashboard");
   };
 
@@ -238,7 +270,9 @@ const Question = () => {
       <div className="app-shell bg-background flex flex-col">
         <TopBar title={subject?.name ?? ""} />
         <div className="flex-1 flex flex-col items-center justify-center px-8 text-center text-muted-foreground">
-          Ainda não há questões nesta matéria.
+          {revisao
+            ? "Você ainda não respondeu nenhuma questão deste edital. Treine primeiro e a revisão aparece aqui."
+            : "Ainda não há questões nesta matéria."}
         </div>
       </div>
     );
