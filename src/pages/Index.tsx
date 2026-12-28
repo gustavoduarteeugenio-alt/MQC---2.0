@@ -2,7 +2,7 @@ import { useEffect, useState, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { useProfile } from "@/hooks/useProfile";
-import { Target, BookOpen, TrendingUp, TrendingDown, ChevronRight } from "lucide-react";
+import { Target, BookOpen, TrendingUp, TrendingDown, ChevronRight, RotateCcw } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { getDisciplineStats, pickNextSubject } from "@/lib/training";
 import { accuracyOf, fetchExamAttempts, tallyByNode } from "@/lib/stats";
@@ -167,6 +167,29 @@ const Index = () => {
                 <ChevronRight className="w-6 h-6" />
               </div>
             </div>
+          </div>
+        </button>
+
+        {/* Revisão: refazer o que já foi respondido. Estilo discreto de
+            propósito — o treino continua sendo a missão principal. */}
+        <button
+          onClick={() => navigate("/revisao")}
+          disabled={stats.total === 0}
+          className="block w-full text-left group disabled:opacity-60"
+        >
+          <div className="bg-card border border-border rounded-2xl p-4 shadow-card flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-secondary flex items-center justify-center shrink-0">
+              <RotateCcw className="w-5 h-5 text-primary" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="font-display text-base font-bold">Revisar</p>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                {stats.total === 0
+                  ? "Responda algumas questões para liberar a revisão."
+                  : `Refaça as ${stats.total} questões que você já respondeu, começando pelos erros.`}
+              </p>
+            </div>
+            <ChevronRight className="w-5 h-5 text-muted-foreground group-hover:translate-x-0.5 transition shrink-0" />
           </div>
         </button>
 
