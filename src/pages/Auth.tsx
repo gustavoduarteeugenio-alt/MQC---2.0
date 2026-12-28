@@ -12,6 +12,7 @@ import { Target, Shield, Loader2, Eye, EyeOff, AlertTriangle, Send, CheckCircle2
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { AccessFields, hasActiveAccess, isAccessExpired, isStaff } from "@/lib/access";
+import { MENSAGEM_FORA_DO_AR, ehFalhaDeRede } from "@/lib/rede";
 
 const signUpSchema = z
   .object({
@@ -147,10 +148,14 @@ const Auth = () => {
     });
     setReenviando(false);
     if (error) {
+      // Com o servidor fora, mandar "fale com o suporte" é pior que inútil:
+      // o formulário de suporte também grava no banco e vai falhar igual.
       toast.error(
         `${error.code ?? ""} ${error.message}`.toLowerCase().includes("rate limit")
           ? "Já enviamos um link há pouco. Espere alguns minutos antes de pedir outro."
-          : "Não conseguimos reenviar agora. Fale com o suporte.",
+          : ehFalhaDeRede(error)
+            ? MENSAGEM_FORA_DO_AR
+            : "Não conseguimos reenviar agora. Fale com o suporte.",
       );
       return;
     }
@@ -177,6 +182,7 @@ const Auth = () => {
         });
         if (error) {
           if (error.message.includes("registered")) toast.error("Este e-mail já está cadastrado.");
+          else if (ehFalhaDeRede(error)) toast.error(MENSAGEM_FORA_DO_AR);
           else toast.error(error.message);
           return;
         }
@@ -216,6 +222,9 @@ const Auth = () => {
             setNaoConfirmado(parsed.data.email);
           } else if (motivo.includes("rate limit") || motivo.includes("too many")) {
             toast.error("Muitas tentativas seguidas. Espere um minuto e tente de novo.");
+          } else if (ehFalhaDeRede(error)) {
+            // Banco fora do ar não é senha errada: ver o porquê em lib/rede.ts.
+            toast.error(MENSAGEM_FORA_DO_AR);
           } else {
             toast.error("E-mail ou senha incorretos.");
           }

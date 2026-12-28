@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { Target, ArrowLeft, Loader2, MailCheck } from "lucide-react";
+import { MENSAGEM_FORA_DO_AR, ehFalhaDeRede } from "@/lib/rede";
 
 const emailSchema = z.string().trim().email("E-mail inválido").max(255);
 
@@ -28,7 +29,13 @@ const ForgotPassword = () => {
         redirectTo: `${window.location.origin}/auth`,
       });
       if (error) {
-        toast.error(error.message);
+        // A mensagem crua do Supabase vem em inglês e técnica ("Failed to
+        // fetch"). Quem está tentando recuperar a senha já está aflito.
+        toast.error(
+          ehFalhaDeRede(error)
+            ? MENSAGEM_FORA_DO_AR
+            : "Não foi possível enviar as instruções agora. Tente novamente em instantes.",
+        );
         return;
       }
       setSent(true);
